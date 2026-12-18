@@ -3,3 +3,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
+
+# Quality gate outputs.
+.coverage
+coverage.xml
+coverage-baseline/
+quality-report.json
