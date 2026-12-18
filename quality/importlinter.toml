@@ -1,0 +1,24 @@
+# The production import boundary README.md describes, checked by quality/architecture.py.
+[tool.importlinter]
+root_packages = ["placescout"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+id = "only-app-imports-fastapi"
+name = "Only placescout.app imports FastAPI"
+type = "forbidden"
+source_modules = ["placescout", "placescout.**"]
+forbidden_modules = ["fastapi"]
+ignored_imports = ["placescout.app -> fastapi"]
+unmatched_ignored_imports_alerting = "none"
+allow_indirect_imports = true
+as_packages = false
+
+[[tool.importlinter.contracts]]
+id = "nothing-imports-app"
+name = "No production module imports placescout.app"
+type = "forbidden"
+source_modules = ["placescout", "placescout.**"]
+forbidden_modules = ["placescout.app"]
+allow_indirect_imports = true
+as_packages = false

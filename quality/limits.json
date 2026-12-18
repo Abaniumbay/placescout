@@ -1,0 +1,4 @@
+{
+  "complexity": { "cyclomatic_complexity": 15, "lines_of_code": 80, "parameters": 6 },
+  "coverage": { "changed_lines_percent": 80 }
+}

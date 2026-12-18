@@ -137,6 +137,24 @@ uv run ruff check . && uv run ruff format --check .
 
 Tests never touch the network; HTTP is mocked with `respx`.
 
+Only `placescout.app` imports FastAPI, and no other production module imports `placescout.app`. The
+rest of the package knows nothing of HTTP routing, so lookups stay usable without the web layer.
+Tests may import the app to drive it over ASGI. `quality/importlinter.toml` states this boundary.
+
+Every pull request passes a quality gate that compares the committed change with `main`:
+
+```sh
+uv run pytest --cov=placescout --cov-report=xml:coverage.xml
+uv run python -m quality
+```
+
+It writes `quality-report.json` and fails when a changed function goes over a limit in
+[`quality/limits.json`](quality/limits.json) (an existing one may not get worse), when under 80% of
+the changed executable lines are covered or total coverage drops below `main`'s, when an import
+breaks the boundary above, or when a change adds a `noqa`, `type: ignore` or `pragma: no cover`
+or widens a Ruff or coverage exemption. Pass `--base <revision>` to compare with something other
+than `origin/main`.
+
 ## Limits
 
 - Menus published as PDF are not read.
