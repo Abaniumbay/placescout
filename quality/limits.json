@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "complexity": {
+    "max_cyclomatic": 15,
+    "max_lines_of_code": 80,
+    "max_parameters": 6
+  },
+  "coverage": {
+    "changed_line_floor_percent": 80
+  }
+}
