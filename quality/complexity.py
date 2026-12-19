@@ -46,10 +46,17 @@ def _qualified_names(source: str) -> dict[int, str]:
     return names
 
 
-def _functions(path: str, source: str) -> dict[str, object]:
+def _functions(path: str, source: str) -> dict[tuple[str, int], object]:
+    """Key every function by (qualified name, occurrence index in source order)."""
     qualified = _qualified_names(source)
     found = lizard.analyze_file.analyze_source_code(path, source).function_list
-    return {qualified.get(f.start_line, f.name): f for f in found}
+    seen: dict[str, int] = {}
+    result: dict[tuple[str, int], object] = {}
+    for f in sorted(found, key=lambda f: f.start_line):
+        name = qualified.get(f.start_line, f.name)
+        result[(name, seen.get(name, 0))] = f
+        seen[name] = seen.get(name, 0) + 1
+    return result
 
 
 def _base_source(repo_root: Path, base_ref: str, path: str) -> str | None:
@@ -88,8 +95,8 @@ def check(repo_root, base_ref: str = "main", limits_path=None) -> dict:
         current = _functions(path, _git(repo_root, "show", f"HEAD:{path}"))
         base_source = _base_source(repo_root, base_ref, path)
         base = _functions(path, base_source) if base_source is not None else {}
-        for name, func in current.items():
-            violations += _violations(path, name, func, base.get(name), limits)
+        for key, func in current.items():
+            violations += _violations(path, key[0], func, base.get(key), limits)
     failed = bool(violations)
     return {
         "id": "complexity",

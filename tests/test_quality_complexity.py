@@ -355,3 +355,18 @@ def test_unknown_base_ref_is_an_error(repo):  # AC-8.4
     repo.commit({"src/mod.py": SMALL})
     with pytest.raises(RuntimeError):
         repo.check()
+
+
+def test_same_named_functions_are_all_evaluated(repo):  # AC-1, AC-2, AC-3 (review finding)
+    getter = func("x", cyc=CYC + 1, indent="    ").replace(
+        "def x(p0)", "@property\n    def x(p0)", 1
+    )
+    setter = "    @x.setter\n" + func("x", indent="    ")
+    repo.commit({"src/mod.py": SMALL})
+    repo.feature()
+    repo.commit({"src/mod.py": SMALL + f"\nclass A:\n{getter}\n{setter}"})
+    record = repo.check()
+    assert record["status"] == "fail"
+    (v,) = record["violations"]
+    assert v["message"].startswith("A.x:")
+    assert f"{CYC + 1} exceeds limit {CYC}" in v["message"]
