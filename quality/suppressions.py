@@ -238,16 +238,35 @@ def check(root: Path, base: str = "main") -> dict[str, Any]:
         _git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
     except ValueError as exc:
         raise ValueError(f"cannot resolve base ref {base!r}") from exc
-    base_paths = set(_git(root, "ls-tree", "-r", "--name-only", "-z", base).split("\0"))
-    changed = set(_git(root, "diff", "--name-only", "-z", base).split("\0"))
-    changed |= set(_git(root, "ls-files", "-o", "--exclude-standard", "-z").split("\0"))
+    try:
+        point = _git(root, "merge-base", base, "HEAD").strip()
+    except ValueError as exc:
+        raise ValueError(f"no merge base between {base!r} and HEAD") from exc
+    base_paths = set(_git(root, "ls-tree", "-r", "--name-only", "-z", point).split("\0"))
+    # Map each changed path to the path holding its text at the merge base (renames).
+    changed: dict[str, str] = {}
+    fields = _git(root, "diff", "--name-status", "-z", "-M", point).split("\0")
+    i = 0
+    while i < len(fields) and fields[i]:
+        status = fields[i]
+        if status[0] in "RC":
+            changed[fields[i + 2]] = fields[i + 1]
+            i += 3
+        else:
+            changed[fields[i + 1]] = fields[i + 1]
+            i += 2
+    for path in _git(root, "ls-files", "-o", "--exclude-standard", "-z").split("\0"):
+        if path:
+            changed.setdefault(path, path)
+    base = point
     violations: list[dict[str, Any]] = []
     for path in sorted(p for p in changed if p.endswith(".py")):
+        old_path = changed[path]
         file = root / path
         if not file.is_file():
             continue
         new_text = file.read_text(encoding="utf-8", errors="replace")
-        old_text = _show(root, base, path, base_paths)
+        old_text = _show(root, base, old_path, base_paths)
         violations += _python_violations(path, old_text, new_text)
     for name in CONFIG_FILES:
         old_text, new_text = _config_texts(root, base, base_paths, name)

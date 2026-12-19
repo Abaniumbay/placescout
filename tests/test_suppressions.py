@@ -459,3 +459,32 @@ def test_unresolvable_base_raises(tmp_path):
     repo = make_repo(tmp_path, {MOD: "x = 1\n"})
     with pytest.raises(ValueError, match="no-such-ref"):
         check(repo, base="no-such-ref")
+
+
+def test_moved_file_keeps_its_existing_suppressions(tmp_path):
+    repo = make_repo(tmp_path, {"src/a.py": "import os  # noqa: F401\n"})
+    git(repo, "mv", "src/a.py", "src/b.py")
+    record = check(repo, base="main")
+    assert record["status"] == "pass", record["violations"]
+
+
+def test_moved_file_reports_only_its_new_directive(tmp_path):
+    repo = make_repo(tmp_path, {"src/a.py": "import os  # noqa: F401\n"})
+    git(repo, "mv", "src/a.py", "src/b.py")
+    write(repo, {"src/b.py": "import os  # noqa: F401\ny = 1  # noqa\n"})
+    v = only(check(repo, base="main"), "noqa")
+    assert (v["file"], v["line"]) == ("src/b.py", 2)
+
+
+def test_changes_made_on_main_after_the_branch_point_are_ignored(tmp_path):
+    repo = make_repo(tmp_path, {"src/d.py": "import os  # noqa: F401\n"})
+    git(repo, "checkout", "-q", "-b", "pr")
+    write(repo, {"src/other.py": "z = 1\n"})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "pr")
+    git(repo, "checkout", "-q", "main")
+    write(repo, {"src/d.py": "import os\n"})
+    git(repo, "commit", "-q", "-am", "main drops noqa")
+    git(repo, "checkout", "-q", "pr")
+    record = check(repo, base="main")
+    assert record["status"] == "pass", record["violations"]
