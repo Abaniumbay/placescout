@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
+BASELINE = "quality-coverage-baseline"
 MAIN_ONLY = ("github.ref == 'refs/heads/main'",)
 TOOLS = ("pytest-cov", "diff-cover", "lizard", "import-linter")
 
@@ -41,13 +42,43 @@ def pytest_steps(job: str = "test") -> list[dict]:
     return [s for s in steps(job) if "pytest" in s.get("run", "")]
 
 
-def upload_steps() -> list[tuple[str, dict]]:
+def all_uploads() -> list[tuple[str, dict]]:
     return [
         (name, s)
         for name, job in workflow()["jobs"].items()
         for s in job["steps"]
         if "upload-artifact" in s.get("uses", "") or "quality-coverage-baseline" in str(s)
     ]
+
+
+def upload_steps() -> list[tuple[str, dict]]:
+    """The baseline coverage upload (the quality-report upload is checked separately)."""
+    return [(n, s) for n, s in all_uploads() if s.get("with", {}).get("name") == BASELINE]
+
+
+def agents_section() -> str:
+    """The AGENTS.md section that mentions pre-push."""
+    text = (ROOT / "AGENTS.md").read_text()
+    sections = re.split(r"^#+ .*$", text, flags=re.MULTILINE)
+    found = [sec for sec in sections if "pre-push" in sec.lower()]
+    assert len(found) == 1
+    return found[0]
+
+
+def documented_command() -> str:
+    block = re.search(r"```\w*\n(.*?)```", agents_section(), flags=re.DOTALL)
+    assert block
+    lines = [ln for ln in block.group(1).splitlines() if ln.startswith("uv run python -m quality")]
+    assert len(lines) == 1
+    return lines[0]
+
+
+def quality_steps() -> list[dict]:
+    return [s for s in steps() if s.get("run") == documented_command()]
+
+
+def report_uploads() -> list[dict]:
+    return [s for s in steps() if s.get("with", {}).get("name") == "quality-report"]
 
 
 def pytest_options() -> str:
@@ -160,6 +191,7 @@ def test_every_upload_is_main_only_and_docker_has_none():
     for name, step in found:
         assert name == "test"
         assert "github.ref == 'refs/heads/main'" in step.get("if", "")
+    assert [n for n, _ in all_uploads() if n != "test"] == []
 
 
 def test_quality_tools_pinned_in_dev_group_only():
@@ -242,3 +274,100 @@ def test_limits_file_has_only_agreed_keys_and_no_copy_in_ci():
     text = (ROOT / ".github/workflows/ci.yml").read_text()
     assert "--fail-under" not in text
     assert "--max-complexity" not in text
+
+
+def test_agents_md_documents_the_command_as_pre_push_check():
+    section = agents_section()
+    assert "before pushing" in section.lower()
+    assert "coverage.xml" in section
+    assert "origin/main" in section
+    block = re.search(r"```\w*\n(.*?)```", section, flags=re.DOTALL).group(1)
+    lines = block.splitlines()
+    assert lines.index(pytest_steps()[0]["run"]) < lines.index("uv run python -m quality")
+
+
+def test_quality_step_runs_the_documented_command_after_pytest():
+    found = quality_steps()
+    assert len(found) == 1
+    run = steps()
+    command = found[0]["run"]
+    assert not re.search(r"\|\||;|&&|\||set \+e", command)
+    assert run.index(found[0]) > run.index(pytest_steps()[0])
+    assert run.index(found[0]) > next(
+        i for i, s in enumerate(run) if s.get("run") == "uv sync --locked"
+    )
+    assert [s for s in steps("docker") if s.get("run") == command] == []
+    assert set(workflow()["jobs"]) == {"test", "docker"}
+    assert workflow()["name"] == "CI"
+    assert sorted(p.name for p in (ROOT / ".github/workflows").iterdir()) == [
+        "ci.yml",
+        "publish.yml",
+    ]
+    triggers = workflow()[True]
+    assert set(triggers) == {"pull_request", "push"}
+    assert triggers["push"]["branches"] == ["main"]
+
+
+def test_quality_step_reads_the_pytest_xml_without_a_test_run():
+    command = quality_steps()[0]["run"]
+    for word in ("pytest", "coverage run", "coverage xml"):
+        assert word not in command
+    match = re.search(r"--coverage-xml\s+(\S+)", command)
+    assert (match.group(1) if match else "coverage.xml") == xml_path()
+    assert len([s for s in steps() if "pytest" in s.get("run", "")]) == 1
+    assert (
+        pytest_steps()[0]["run"]
+        == "uv run pytest -q --cov=placescout --cov-report=xml:coverage.xml"
+    )
+
+
+def test_ci_supplies_read_access_token_and_base_revision():
+    job = workflow()["jobs"]["test"]
+    permissions = job.get("permissions", workflow().get("permissions"))
+    assert permissions["actions"] == "read"
+    assert permissions["contents"] == "read"
+    assert "write" not in permissions.values()
+    checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout"))
+    assert checkout["uses"] == "actions/checkout@v4"
+    assert checkout["with"]["fetch-depth"] == 0
+    env = quality_steps()[0]["env"]
+    assert env["GITHUB_TOKEN"] == "${{ secrets.GITHUB_TOKEN }}"
+    assert "GITHUB_REPOSITORY" not in env
+
+
+def test_quality_step_cannot_be_skipped_or_ignored():
+    step = quality_steps()[0]
+    assert "if" not in step
+    assert "continue-on-error" not in step
+    job = workflow()["jobs"]["test"]
+    assert "continue-on-error" not in job
+    assert "if" not in job
+    assert pytest_steps()[0].get("continue-on-error") is not True
+    text = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert "curl" not in text
+    assert "conveyor" not in text.lower()
+
+
+def test_report_upload_always_runs_and_cannot_mask_the_gate():
+    found = report_uploads()
+    assert len(found) == 1
+    upload = found[0]
+    assert [s for s in steps("docker") if "quality-report" in str(s)] == []
+    assert steps().index(upload) > steps().index(quality_steps()[0])
+    assert upload["if"].replace("${{", "").replace("}}", "").strip() == "always()"
+    assert "github.ref" not in upload["if"]
+    assert re.fullmatch(r"actions/upload-artifact@[0-9a-f]{40}", upload["uses"])
+    assert (
+        "ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2"
+        in (ROOT / ".github/workflows/ci.yml").read_text()
+    )
+    assert upload["with"]["path"] == "quality-report.json"
+    assert "--output" not in quality_steps()[0]["run"]
+    assert upload.get("continue-on-error") is not True
+
+
+def test_gating_job_keeps_its_identity():
+    assert workflow()["name"] == "CI"
+    job = workflow()["jobs"]["test"]
+    assert "name" not in job
+    assert quality_steps()[0] in job["steps"]
