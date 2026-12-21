@@ -383,7 +383,7 @@ def test_edited_line_keeping_same_directive(tmp_path):
         lambda s: s.replace(
             '["E", "F", "I", "B", "UP", "SIM"]', '["SIM", "UP", "B", "I", "F", "E"]'
         ),
-        lambda s: s.replace('"httpx>=0.28.1",', '"httpx>=0.28.1",\n    "anyio>=4",'),
+        lambda s: s.replace('"protego>=0.7.0",', '"protego>=0.7.0",\n    "anyio>=4",'),
     ],
 )
 def test_existing_tests_e501_ignore_stays_valid(tmp_path, edit):
