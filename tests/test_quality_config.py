@@ -501,3 +501,47 @@ def test_docker_job_only_checks_out_and_builds():
         f"actions/checkout@v{CHECKOUT_MAJOR}",
         "docker build -t placescout .",
     ]
+
+
+def test_project_builds_a_wheel_with_the_pinned_backend(tmp_path):
+    if shutil.which("uv") is None:
+        pytest.skip("uv is not installed")
+    done = subprocess.run(
+        ["uv", "build", "--wheel", "--out-dir", str(tmp_path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert list(tmp_path.glob("placescout-*.whl"))
+
+
+def test_lizard_runs_at_the_shared_image_version():
+    if shutil.which("uv") is None:
+        pytest.skip("uv is not installed")
+    done = subprocess.run(
+        ["uv", "run", "--locked", "lizard", "--version"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.strip() == "1.26.2"
+
+
+def test_docker_image_builds_and_runs_on_the_pinned_python():
+    if shutil.which("docker") is None:
+        pytest.skip("docker is not installed")
+    build = subprocess.run(
+        ["docker", "build", "-t", "placescout-config-test", "."],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert build.returncode == 0, build.stdout + build.stderr
+    version = subprocess.run(
+        ["docker", "run", "--rm", "--entrypoint", "python", "placescout-config-test", "--version"],
+        capture_output=True,
+        text=True,
+    )
+    assert version.stdout.strip() == "Python 3.15.3"
