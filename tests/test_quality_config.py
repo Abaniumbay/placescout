@@ -16,6 +16,21 @@ ROOT = Path(__file__).resolve().parent.parent
 BASELINE = "quality-coverage-baseline"
 MAIN_ONLY = ("github.ref == 'refs/heads/main'",)
 TOOLS = ("pytest-cov", "diff-cover", "lizard", "import-linter")
+PYTHON = "3.15.3"
+UV = "0.14.0"
+CHECKOUT_MAJOR = 7
+SETUP_UV_MAJOR = 10
+# First major of each action that is newer than the ones this repo used before the upgrade.
+MIN_MAJORS = {
+    "actions/checkout": 5,
+    "astral-sh/setup-uv": 7,
+    "actions/upload-artifact": 5,
+    "docker/setup-qemu-action": 4,
+    "docker/setup-buildx-action": 4,
+    "docker/login-action": 4,
+    "docker/metadata-action": 6,
+    "docker/build-push-action": 7,
+}
 
 nested = pytest.mark.skipif(
     bool(os.environ.get("PLACESCOUT_NESTED_COVERAGE")), reason="nested coverage run"
@@ -202,8 +217,9 @@ def test_quality_tools_pinned_in_dev_group_only():
         assert names.count(tool) == 1
         assert any(re.fullmatch(rf"{tool}==\d+(\.\d+)*", d) for d in dev)
         assert not any(tool in d.lower() for d in config["project"]["dependencies"])
-    for existing in ("pytest>=9.2.0", "pytest-asyncio>=1.5.0", "respx>=0.23.1", "ruff>=0.17.5"):
-        assert existing in dev
+    for existing in ("pytest", "pytest-asyncio", "respx", "ruff"):
+        assert names.count(existing) == 1
+        assert any(re.fullmatch(rf"{existing}>=\d+(\.\d+)*", d) for d in dev)
 
 
 def test_lockfile_matches_the_pins():
@@ -232,10 +248,12 @@ def test_new_actions_are_pinned_to_a_commit():
             uses = step.get("uses")
             if uses and not uses.startswith(existing):
                 assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", uses)
-                assert re.search(re.escape(uses) + r"\s+# v\d", text)
-    assert "actions/checkout@v4" in text
-    assert "astral-sh/setup-uv@v6" in text
-    assert 'version: "0.13.8"' in text
+                assert re.search(re.escape(uses) + r"\s+# v\d+\.\d+\.\d+\s", text)
+    assert f"actions/checkout@v{CHECKOUT_MAJOR}" in text
+    assert f"astral-sh/setup-uv@v{SETUP_UV_MAJOR}" in text
+    setup = [s for s in steps() if s.get("uses", "").startswith("astral-sh/setup-uv@")]
+    assert len(setup) == 1
+    assert setup[0]["with"]["version"] == UV
 
 
 def test_limits_complexity_values():
@@ -328,7 +346,7 @@ def test_ci_supplies_read_access_token_and_base_revision():
     assert permissions["contents"] == "read"
     assert "write" not in permissions.values()
     checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout"))
-    assert checkout["uses"] == "actions/checkout@v4"
+    assert checkout["uses"] == f"actions/checkout@v{CHECKOUT_MAJOR}"
     assert checkout["with"]["fetch-depth"] == 0
     env = quality_steps()[0]["env"]
     assert env["GITHUB_TOKEN"] == "${{ secrets.GITHUB_TOKEN }}"
@@ -357,10 +375,8 @@ def test_report_upload_always_runs_and_cannot_mask_the_gate():
     assert upload["if"].replace("${{", "").replace("}}", "").strip() == "always()"
     assert "github.ref" not in upload["if"]
     assert re.fullmatch(r"actions/upload-artifact@[0-9a-f]{40}", upload["uses"])
-    assert (
-        "ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2"
-        in (ROOT / ".github/workflows/ci.yml").read_text()
-    )
+    text = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert re.search(re.escape(upload["uses"]) + r" # v\d+\.\d+\.\d+\n", text)
     assert upload["with"]["path"] == "quality-report.json"
     assert "--output" not in quality_steps()[0]["run"]
     assert upload.get("continue-on-error") is not True
@@ -371,3 +387,117 @@ def test_gating_job_keeps_its_identity():
     job = workflow()["jobs"]["test"]
     assert "name" not in job
     assert quality_steps()[0] in job["steps"]
+
+
+def read(name: str) -> str:
+    return (ROOT / name).read_text()
+
+
+def lock() -> dict:
+    return tomllib.loads(read("uv.lock"))
+
+
+def locked_versions() -> dict[str, str]:
+    return {p["name"]: p["version"] for p in lock()["package"]}
+
+
+def requirement(entry: str) -> tuple[str, str, str]:
+    match = re.fullmatch(r"([A-Za-z0-9._-]+)(?:\[[^\]]*\])?(>=|==)([0-9][^,;\s]*)", entry)
+    assert match, entry
+    return match.group(1).lower().replace("_", "-"), match.group(2), match.group(3)
+
+
+def test_python_version_file_pins_the_patch_release():
+    assert read(".python-version").strip() == PYTHON
+
+
+def test_python_pin_agrees_with_constraint_lock_ci_and_dockerfile():
+    assert pyproject()["project"]["requires-python"] == ">=3.15"
+    assert lock()["requires-python"] == ">=3.15"
+    assert "python-version" not in read(".github/workflows/ci.yml")
+    assert re.findall(r"\d+\.\d+(?:\.\d+)?", read("Dockerfile").split("COPY")[0]) == [PYTHON]
+
+
+def test_dockerfile_base_image_and_uv_binary():
+    lines = read("Dockerfile").splitlines()
+    assert [ln for ln in lines if ln.startswith("FROM")] == [f"FROM python:{PYTHON}-slim"]
+    copies = [ln for ln in lines if ln.startswith("COPY --from=")]
+    assert copies == [f"COPY --from=ghcr.io/astral-sh/uv:{UV} /uv /bin/uv"]
+    assert read("Dockerfile").count("astral-sh/uv:") == 1
+
+
+def test_uv_version_agrees_everywhere():
+    setup = [s for s in steps() if s.get("uses", "").startswith("astral-sh/setup-uv@")]
+    assert setup[0]["with"]["version"] == UV
+    assert pyproject()["build-system"] == {
+        "requires": ["uv_build>=0.14.0,<0.15.0"],
+        "build-backend": "uv_build",
+    }
+    for name in ("Dockerfile", "pyproject.toml", ".github/workflows/ci.yml", "AGENTS.md"):
+        assert "0.13." not in read(name), name
+
+
+def test_lizard_stays_pinned_to_the_shared_image_version():
+    assert "lizard==1.26.2" in pyproject()["dependency-groups"]["dev"]
+    assert locked_versions()["lizard"] == "1.26.2"
+    own = next(p for p in lock()["package"] if p["name"] == "placescout")
+    specs = {d["name"]: d.get("specifier") for d in own["metadata"]["requires-dev"]["dev"]}
+    assert specs["lizard"] == "==1.26.2"
+
+
+def test_lower_bounds_equal_the_locked_versions():
+    versions = locked_versions()
+    config = pyproject()
+    entries = config["project"]["dependencies"] + [
+        d for d in config["dependency-groups"]["dev"] if ">=" in d
+    ]
+    assert len(entries) == 10
+    for entry in entries:
+        name, op, version = requirement(entry)
+        assert op == ">="
+        assert versions[name] == version, entry
+    assert all(requirement(d)[1] == ">=" for d in config["project"]["dependencies"])
+
+
+def test_every_action_is_on_a_major_newer_than_before_the_upgrade():
+    seen = {}
+    for name in ("ci.yml", "publish.yml"):
+        text = read(f".github/workflows/{name}")
+        for repo, ref in re.findall(r"uses:\s*([\w./-]+)@(\S+)", text):
+            tag = re.search(re.escape(ref) + r" # (v\S+)", text)
+            version = tag.group(1) if tag else ref
+            seen[repo] = int(re.match(r"v(\d+)", version).group(1))
+    assert set(seen) == set(MIN_MAJORS)
+    for repo, major in seen.items():
+        assert major >= MIN_MAJORS[repo], repo
+
+
+def test_publish_workflow_keeps_its_steps_and_inputs():
+    config = yaml.safe_load(read(".github/workflows/publish.yml"))
+    assert config["permissions"] == {"contents": "read", "packages": "write"}
+    run = config["jobs"]["image"]["steps"]
+    assert [s["uses"].split("@")[0] for s in run] == [
+        "actions/checkout",
+        "docker/setup-qemu-action",
+        "docker/setup-buildx-action",
+        "docker/login-action",
+        "docker/metadata-action",
+        "docker/build-push-action",
+    ]
+    assert run[3]["with"]["registry"] == "ghcr.io"
+    assert run[4]["with"]["images"] == "ghcr.io/abaniumbay/placescout"
+    push = run[5]["with"]
+    assert push["push"] is True
+    assert push["platforms"] == "linux/amd64,linux/arm64"
+    assert push["cache-from"] == "type=gha"
+    assert push["cache-to"] == "type=gha,mode=max"
+    assert push["tags"] == "${{ steps.meta.outputs.tags }}"
+    assert push["labels"] == "${{ steps.meta.outputs.labels }}"
+
+
+def test_docker_job_only_checks_out_and_builds():
+    run = steps("docker")
+    assert [s.get("uses") or s.get("run") for s in run] == [
+        f"actions/checkout@v{CHECKOUT_MAJOR}",
+        "docker build -t placescout .",
+    ]

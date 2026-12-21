@@ -8,15 +8,15 @@ authors = [
 requires-python = ">=3.15"
 dependencies = [
     "extruct>=0.18.0",
-    "fastapi>=0.162.5",
-    "httpx>=0.28.1",
+    "fastapi>=0.168.3",
+    "httpx>=0.29.0",
     "protego>=0.7.0",
-    "trafilatura>=2.3.1",
-    "uvicorn[standard]>=0.54.0",
+    "trafilatura>=2.4.0",
+    "uvicorn[standard]>=0.58.0",
 ]
 
 [build-system]
-requires = ["uv_build>=0.13.8,<0.14.0"]
+requires = ["uv_build>=0.14.0,<0.15.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
@@ -28,7 +28,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "respx>=0.23.1",
-    "ruff>=0.17.5",
+    "ruff>=0.17.8",
 ]
 
 [tool.pytest.ini_options]
