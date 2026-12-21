@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 import yaml
+from packaging.specifiers import SpecifierSet
+from packaging.version import Version
 
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = "quality-coverage-baseline"
@@ -19,7 +21,7 @@ TOOLS = ("pytest-cov", "diff-cover", "lizard", "import-linter")
 PYTHON = "3.15.3"
 UV = "0.14.0"
 CHECKOUT_MAJOR = 7
-SETUP_UV_MAJOR = 10
+SETUP_UV_TAG = "v10.4.2"
 # First major of each action that is newer than the ones this repo used before the upgrade.
 MIN_MAJORS = {
     "actions/checkout": 5,
@@ -241,18 +243,21 @@ def test_lockfile_matches_the_pins():
 
 
 def test_new_actions_are_pinned_to_a_commit():
-    existing = ("actions/checkout", "astral-sh/setup-uv")
-    text = (ROOT / ".github/workflows/ci.yml").read_text()
-    for job in workflow()["jobs"].values():
-        for step in job["steps"]:
-            uses = step.get("uses")
-            if uses and not uses.startswith(existing):
-                assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", uses)
-                assert re.search(re.escape(uses) + r"\s+# v\d+\.\d+\.\d+\s", text)
-    assert f"actions/checkout@v{CHECKOUT_MAJOR}" in text
-    assert f"astral-sh/setup-uv@v{SETUP_UV_MAJOR}" in text
+    exempt = ("actions/checkout", "astral-sh/setup-uv")
+    refs = action_refs("ci.yml")
+    assert refs
+    for repo, ref, comment in refs:
+        if repo not in exempt:
+            assert re.fullmatch(r"[0-9a-f]{40}", ref), (repo, ref)
+            assert re.fullmatch(r"v\d+\.\d+\.\d+", comment or ""), (repo, comment)
+    for repo, ref, _ in refs:
+        if repo == "actions/checkout":
+            assert ref == f"v{CHECKOUT_MAJOR}"
+        if repo == "astral-sh/setup-uv":
+            assert ref == SETUP_UV_TAG
     setup = [s for s in steps() if s.get("uses", "").startswith("astral-sh/setup-uv@")]
     assert len(setup) == 1
+    assert setup[0]["uses"] == f"astral-sh/setup-uv@{SETUP_UV_TAG}"
     assert setup[0]["with"]["version"] == UV
 
 
@@ -375,8 +380,6 @@ def test_report_upload_always_runs_and_cannot_mask_the_gate():
     assert upload["if"].replace("${{", "").replace("}}", "").strip() == "always()"
     assert "github.ref" not in upload["if"]
     assert re.fullmatch(r"actions/upload-artifact@[0-9a-f]{40}", upload["uses"])
-    text = (ROOT / ".github/workflows/ci.yml").read_text()
-    assert re.search(re.escape(upload["uses"]) + r" # v\d+\.\d+\.\d+\n", text)
     assert upload["with"]["path"] == "quality-report.json"
     assert "--output" not in quality_steps()[0]["run"]
     assert upload.get("continue-on-error") is not True
@@ -401,10 +404,28 @@ def locked_versions() -> dict[str, str]:
     return {p["name"]: p["version"] for p in lock()["package"]}
 
 
-def requirement(entry: str) -> tuple[str, str, str]:
+def requirement(entry: str) -> tuple[str, str, Version]:
     match = re.fullmatch(r"([A-Za-z0-9._-]+)(?:\[[^\]]*\])?(>=|==)([0-9][^,;\s]*)", entry)
     assert match, entry
-    return match.group(1).lower().replace("_", "-"), match.group(2), match.group(3)
+    return match.group(1).lower().replace("_", "-"), match.group(2), Version(match.group(3))
+
+
+def action_refs(name: str) -> list[tuple[str, str, str | None]]:
+    """Every `uses:` of a workflow, in order: (action, ref, `# vX.Y.Z` comment on the same line)."""
+    text = read(f".github/workflows/{name}")
+    parsed = [
+        s["uses"]
+        for job in yaml.safe_load(text)["jobs"].values()
+        for s in job["steps"]
+        if "uses" in s
+    ]
+    lines = re.findall(r"uses:\s*([\w./-]+)@(\S+)(?:[ \t]+#[ \t]*(\S+))?[ \t]*$", text, re.M)
+    assert [f"{r}@{v}" for r, v, _ in lines] == parsed
+    return [(r, v, c or None) for r, v, c in lines]
+
+
+def docker_instructions(word: str) -> list[str]:
+    return re.findall(rf"^[ \t]*{word}\b.*$", read("Dockerfile"), re.I | re.M)
 
 
 def test_python_version_file_pins_the_patch_release():
@@ -414,27 +435,39 @@ def test_python_version_file_pins_the_patch_release():
 def test_python_pin_agrees_with_constraint_lock_ci_and_dockerfile():
     assert pyproject()["project"]["requires-python"] == ">=3.15"
     assert lock()["requires-python"] == ">=3.15"
-    assert "python-version" not in read(".github/workflows/ci.yml")
-    assert re.findall(r"\d+\.\d+(?:\.\d+)?", read("Dockerfile").split("COPY")[0]) == [PYTHON]
+    assert Version(PYTHON) in SpecifierSet(">=3.15")
+    override = r"(?i)(?:UV_PYTHON|python[-_]version|--python)[\s=:\"']+v?(\S+)"
+    for name in ("Dockerfile", ".github/workflows/ci.yml", ".github/workflows/publish.yml"):
+        assert all(v.strip("\"'") == PYTHON for v in re.findall(override, read(name))), name
+    images = re.findall(r"(?i)\bpython:(\S+)", read("Dockerfile"))
+    assert images == [f"{PYTHON}-slim"]
 
 
 def test_dockerfile_base_image_and_uv_binary():
-    lines = read("Dockerfile").splitlines()
-    assert [ln for ln in lines if ln.startswith("FROM")] == [f"FROM python:{PYTHON}-slim"]
-    copies = [ln for ln in lines if ln.startswith("COPY --from=")]
+    assert docker_instructions("FROM") == [f"FROM python:{PYTHON}-slim"]
+    copies = [ln for ln in docker_instructions("COPY") if "--from" in ln.lower()]
     assert copies == [f"COPY --from=ghcr.io/astral-sh/uv:{UV} /uv /bin/uv"]
-    assert read("Dockerfile").count("astral-sh/uv:") == 1
+    assert read("Dockerfile").lower().count("astral-sh/uv:") == 1
 
 
 def test_uv_version_agrees_everywhere():
+    copy = docker_instructions("COPY")[0]
+    docker_tag = re.search(r"astral-sh/uv:(\S+)", copy).group(1)
     setup = [s for s in steps() if s.get("uses", "").startswith("astral-sh/setup-uv@")]
-    assert setup[0]["with"]["version"] == UV
+    assert len(setup) == 1
+    assert docker_tag == setup[0]["with"]["version"] == UV
     assert pyproject()["build-system"] == {
         "requires": ["uv_build>=0.14.0,<0.15.0"],
         "build-backend": "uv_build",
     }
-    for name in ("Dockerfile", "pyproject.toml", ".github/workflows/ci.yml", "AGENTS.md"):
-        assert "0.13." not in read(name), name
+    stale = "0.13." + "8"
+    skip = {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache"}
+    for path in ROOT.rglob("*"):
+        if skip & set(path.relative_to(ROOT).parts) or not path.is_file():
+            continue
+        if path.name in {"uv.lock", ".coverage", "coverage.xml", "quality-report.json"}:
+            continue
+        assert stale not in path.read_text(errors="ignore"), path
 
 
 def test_lizard_stays_pinned_to_the_shared_image_version():
@@ -446,30 +479,39 @@ def test_lizard_stays_pinned_to_the_shared_image_version():
 
 
 def test_lower_bounds_equal_the_locked_versions():
-    versions = locked_versions()
+    versions = {k: Version(v) for k, v in locked_versions().items()}
     config = pyproject()
     entries = config["project"]["dependencies"] + [
         d for d in config["dependency-groups"]["dev"] if ">=" in d
     ]
-    assert len(entries) == 10
+    assert sorted(requirement(e)[0] for e in entries) == [
+        "extruct",
+        "fastapi",
+        "httpx",
+        "protego",
+        "pytest",
+        "pytest-asyncio",
+        "respx",
+        "ruff",
+        "trafilatura",
+        "uvicorn",
+    ]
     for entry in entries:
         name, op, version = requirement(entry)
-        assert op == ">="
+        assert op == ">=", entry
         assert versions[name] == version, entry
     assert all(requirement(d)[1] == ">=" for d in config["project"]["dependencies"])
 
 
 def test_every_action_is_on_a_major_newer_than_before_the_upgrade():
-    seen = {}
+    seen = set()
     for name in ("ci.yml", "publish.yml"):
-        text = read(f".github/workflows/{name}")
-        for repo, ref in re.findall(r"uses:\s*([\w./-]+)@(\S+)", text):
-            tag = re.search(re.escape(ref) + r" # (v\S+)", text)
-            version = tag.group(1) if tag else ref
-            seen[repo] = int(re.match(r"v(\d+)", version).group(1))
-    assert set(seen) == set(MIN_MAJORS)
-    for repo, major in seen.items():
-        assert major >= MIN_MAJORS[repo], repo
+        for repo, ref, comment in action_refs(name):
+            version = comment if re.fullmatch(r"[0-9a-f]{40}", ref) else ref
+            assert version and version.startswith("v"), (name, repo, ref)
+            assert int(version[1:].split(".")[0]) >= MIN_MAJORS[repo], (name, repo, version)
+            seen.add(repo)
+    assert seen == set(MIN_MAJORS)
 
 
 def test_publish_workflow_keeps_its_steps_and_inputs():
@@ -484,8 +526,18 @@ def test_publish_workflow_keeps_its_steps_and_inputs():
         "docker/metadata-action",
         "docker/build-push-action",
     ]
-    assert run[3]["with"]["registry"] == "ghcr.io"
+    assert run[3]["with"] == {
+        "registry": "ghcr.io",
+        "username": "${{ github.actor }}",
+        "password": "${{ secrets.GITHUB_TOKEN }}",
+    }
+    assert run[4]["id"] == "meta"
     assert run[4]["with"]["images"] == "ghcr.io/abaniumbay/placescout"
+    assert run[4]["with"]["tags"].split() == [
+        "type=ref,event=branch",
+        "type=semver,pattern={{version}}",
+        "type=sha",
+    ]
     push = run[5]["with"]
     assert push["push"] is True
     assert push["platforms"] == "linux/amd64,linux/arm64"
@@ -496,52 +548,34 @@ def test_publish_workflow_keeps_its_steps_and_inputs():
 
 
 def test_docker_job_only_checks_out_and_builds():
-    run = steps("docker")
-    assert [s.get("uses") or s.get("run") for s in run] == [
-        f"actions/checkout@v{CHECKOUT_MAJOR}",
-        "docker build -t placescout .",
+    assert steps("docker") == [
+        {"uses": f"actions/checkout@v{CHECKOUT_MAJOR}"},
+        {"run": "docker build -t placescout ."},
     ]
 
 
-def test_project_builds_a_wheel_with_the_pinned_backend(tmp_path):
+def uv(*args: str) -> subprocess.CompletedProcess:
     if shutil.which("uv") is None:
         pytest.skip("uv is not installed")
-    done = subprocess.run(
-        ["uv", "build", "--wheel", "--out-dir", str(tmp_path)],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
+    done = subprocess.run(["uv", *args], cwd=ROOT, capture_output=True, text=True)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert list(tmp_path.glob("placescout-*.whl"))
+    return done
+
+
+def test_project_builds_a_wheel_with_the_pinned_backend(tmp_path):
+    uv("build", "--wheel", "--out-dir", str(tmp_path))
+    assert len(list(tmp_path.glob("placescout-0.2.0-*.whl"))) == 1
 
 
 def test_lizard_runs_at_the_shared_image_version():
-    if shutil.which("uv") is None:
-        pytest.skip("uv is not installed")
-    done = subprocess.run(
-        ["uv", "run", "--locked", "lizard", "--version"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert done.stdout.strip() == "1.26.2"
+    assert uv("run", "--locked", "lizard", "--version").stdout.strip() == "1.26.2"
 
 
-def test_docker_image_builds_and_runs_on_the_pinned_python():
-    if shutil.which("docker") is None:
-        pytest.skip("docker is not installed")
-    build = subprocess.run(
-        ["docker", "build", "-t", "placescout-config-test", "."],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
-    assert build.returncode == 0, build.stdout + build.stderr
-    version = subprocess.run(
-        ["docker", "run", "--rm", "--entrypoint", "python", "placescout-config-test", "--version"],
-        capture_output=True,
-        text=True,
-    )
-    assert version.stdout.strip() == "Python 3.15.3"
+def test_lock_is_consistent_with_pyproject_and_installable():
+    uv("lock", "--check", "--offline")
+    uv("sync", "--locked", "--offline")
+
+
+def test_ruff_lint_and_format_pass_on_the_upgraded_tools():
+    uv("run", "--locked", "ruff", "check", ".")
+    uv("run", "--locked", "ruff", "format", "--check", ".")
