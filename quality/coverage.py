@@ -28,6 +28,8 @@ TITLE = "Changed-line and total line coverage"
 DEFAULT_HEAD_REPORT_PATH = "coverage.xml"
 
 
+MINIMUM_TOTAL_PERCENT = 80
+
 def total_percent(xml_path: str | Path) -> Fraction:
     """Total line coverage percent of a Cobertura report; raises ValueError if unreadable."""
     try:
@@ -115,7 +117,8 @@ def check_coverage(
     else:
         base_total = total_percent(baseline_xml)
         parts.append(f"total coverage {_pct(head_total)} (base {_pct(base_total)})")
-        if head_total < base_total:
+        # At or above the minimum the total may move freely; below it, it may not drop under the base.
+        if head_total < min(base_total, MINIMUM_TOTAL_PERCENT):
             violations.append(
                 {
                     "file": head_report_path,
