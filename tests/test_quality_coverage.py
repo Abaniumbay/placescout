@@ -170,38 +170,38 @@ def test_diff_outside_measured_package_and_empty_diff_pass(repo, limits):
 
 
 def test_total_comparison_uses_baseline_artifact_value(repo, limits):
-    head, diff = scenario(repo, 3, [], total=(85, 100))
-    failing = run(head, diff, limits(), base(repo, (90, 100)))
+    head, diff = scenario(repo, 3, [], total=(75, 100))
+    failing = run(head, diff, limits(), base(repo, (78, 100)))
     assert failing["status"] == "fail"
     [violation] = failing["violations"]
-    assert "90" in violation["message"]
-    assert "85" in violation["message"]
-    passing = run(head, diff, limits(), base(repo, (80, 100)))
+    assert "78" in violation["message"]
+    assert "75" in violation["message"]
+    passing = run(head, diff, limits(), base(repo, (70, 100)))
     assert passing["status"] == "pass"
-    assert "90" not in passing["summary"]
+    assert "78" not in passing["summary"]
 
 
 def test_total_drop_fails_even_when_changed_lines_are_covered(repo, limits):
-    head, diff = scenario(repo, 3, [], total=(84, 100))
-    record = run(head, diff, limits(), base(repo, (85, 100)))
+    head, diff = scenario(repo, 3, [], total=(74, 100))
+    record = run(head, diff, limits(), base(repo, (75, 100)))
     assert record["status"] == "fail"
     [violation] = record["violations"]
     assert violation["file"] == "coverage.xml"
     assert violation.get("line") is None
-    assert "84.0" in violation["message"]
-    assert "85.0" in violation["message"]
+    assert "74.0" in violation["message"]
+    assert "75.0" in violation["message"]
 
 
 def test_smallest_total_drop_fails(repo, limits):
-    head, diff = scenario(repo, 3, [], total=(8499, 10000))
-    record = run(head, diff, limits(), base(repo, (8500, 10000)))
+    head, diff = scenario(repo, 3, [], total=(7499, 10000))
+    record = run(head, diff, limits(), base(repo, (7500, 10000)))
     assert record["status"] == "fail"
     assert [v["file"] for v in record["violations"]] == ["coverage.xml"]
 
 
 def test_changed_line_and_total_failures_are_both_reported(repo, limits):
-    head, diff = simple(repo, total=(80, 100))
-    record = run(head, diff, limits(), base(repo, (85, 100)))
+    head, diff = simple(repo, total=(70, 100))
+    record = run(head, diff, limits(), base(repo, (75, 100)))
     assert record["status"] == "fail"
     files = {(v["file"], v.get("line")) for v in record["violations"]}
     assert files == {(SRC, 3), ("coverage.xml", None)}
@@ -263,3 +263,8 @@ def test_malformed_or_missing_head_report_raises(repo, limits):
         run(broken, diff, limits())
     with pytest.raises(ValueError):
         run(repo.parent / "missing.xml", diff, limits())
+
+
+def test_a_drop_that_stays_at_the_minimum_passes(repo, limits):
+    head, diff = scenario(repo, 3, [], total=(80, 100))
+    assert run(head, diff, limits(), base(repo, (95, 100)))["status"] == "pass"
