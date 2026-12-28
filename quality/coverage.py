@@ -30,6 +30,7 @@ DEFAULT_HEAD_REPORT_PATH = "coverage.xml"
 
 MINIMUM_TOTAL_PERCENT = 80
 
+
 def total_percent(xml_path: str | Path) -> Fraction:
     """Total line coverage percent of a Cobertura report; raises ValueError if unreadable."""
     try:
