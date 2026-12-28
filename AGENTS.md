@@ -15,4 +15,4 @@ uv run python -m quality
 The command writes `quality-report.json` and exits non-zero when any of the four checks
 (`complexity`, `coverage`, `architecture`, `suppressions`) fails. Set `GITHUB_TOKEN` and
 `GITHUB_REPOSITORY` to also compare total coverage with the latest baseline from `main`;
-without them that comparison is skipped.
+without them that comparison is skipped. Total coverage of 80% or more always passes; the comparison applies only below 80%.

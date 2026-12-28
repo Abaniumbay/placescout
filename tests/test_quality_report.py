@@ -241,17 +241,19 @@ def in_repo(tmp_path, monkeypatch):
 def test_baseline_drop_is_reported_with_base_value(api, in_repo, monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
     monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
+    # Below the 80% minimum, where a drop still fails.
+    cobertura(in_repo, {1: 1, 2: 1, 3: 1}, total=(79, 100))
     download = baseline_api(api, 90)
     assert main([]) == 1
     cov = check_of(load(in_repo), "coverage")
     assert cov["status"] == "fail"
     assert [v["file"] for v in cov["violations"]] == ["coverage.xml"]
-    assert "80.00%" in cov["violations"][0]["message"]
+    assert "79.00%" in cov["violations"][0]["message"]
     assert "90.00%" in cov["violations"][0]["message"]
     assert api.calls[0].request.headers["authorization"] == "Bearer tok"
     assert download.called
     api.clear()
-    baseline_api(api, 80)
+    baseline_api(api, 79)
     assert main([]) == 0
 
 
