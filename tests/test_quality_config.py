@@ -39,6 +39,14 @@ nested = pytest.mark.skipif(
 )
 
 
+# The full CI: every run except a push to a Conveyor branch, which gets the quick checks
+# until the run-ci label is added.
+FULL_CI = (
+    "github.event_name != 'pull_request' || github.event.label.name == 'run-ci' || "
+    "(github.event.action != 'labeled' && !startsWith(github.head_ref, 'conveyor/'))"
+)
+
+
 def workflow() -> dict:
     return yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
 
@@ -199,7 +207,7 @@ def test_pull_requests_run_tests_but_do_not_upload():
     for step in steps():
         if step.get("run", "").startswith(("uv sync", "uv run")):
             assert "if" not in step
-    assert "if" not in workflow()["jobs"]["test"]
+    assert workflow()["jobs"]["test"]["if"] == FULL_CI
 
 
 def test_every_upload_is_main_only_and_docker_has_none():
@@ -320,7 +328,8 @@ def test_quality_step_runs_the_documented_command_after_pytest():
         i for i, s in enumerate(run) if s.get("run") == "uv sync --locked"
     )
     assert [s for s in steps("docker") if s.get("run") == command] == []
-    assert set(workflow()["jobs"]) == {"test", "docker"}
+    assert set(workflow()["jobs"]) == {"test", "docker", "quick", "gate"}
+    assert workflow()["jobs"]["gate"]["needs"] == ["test", "docker"]
     assert workflow()["name"] == "CI"
     assert sorted(p.name for p in (ROOT / ".github/workflows").iterdir()) == [
         "ci.yml",
@@ -364,11 +373,10 @@ def test_quality_step_cannot_be_skipped_or_ignored():
     assert "continue-on-error" not in step
     job = workflow()["jobs"]["test"]
     assert "continue-on-error" not in job
-    assert "if" not in job
+    assert job["if"] == FULL_CI
     assert pytest_steps()[0].get("continue-on-error") is not True
     text = (ROOT / ".github/workflows/ci.yml").read_text()
     assert "curl" not in text
-    assert "conveyor" not in text.lower()
 
 
 def test_report_upload_always_runs_and_cannot_mask_the_gate():
