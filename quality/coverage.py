@@ -117,7 +117,7 @@ def check_coverage(
     else:
         base_total = total_percent(baseline_xml)
         parts.append(f"total coverage {_pct(head_total)} (base {_pct(base_total)})")
-        # At or above the minimum the total may move freely; below it, it may not drop under the base.
+        # From the minimum up the total may move freely; below it, it may not drop under the base.
         if head_total < min(base_total, MINIMUM_TOTAL_PERCENT):
             violations.append(
                 {
