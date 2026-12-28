@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
 
@@ -11,6 +12,7 @@ permissions:
 
 jobs:
   test:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci' || (github.event.action != 'labeled' && !startsWith(github.head_ref, 'conveyor/'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -39,7 +41,39 @@ jobs:
           if-no-files-found: error
 
   docker:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci' || (github.event.action != 'labeled' && !startsWith(github.head_ref, 'conveyor/'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: docker build -t placescout .
+
+  quick:
+    name: Quick checks
+    # Conveyor's pushes get these only; its CI gate adds the run-ci label to start the full CI.
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled' && startsWith(github.head_ref, 'conveyor/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.14.0"
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+
+  gate:
+    # The one required check. It has this name only when the full CI was asked for, so a run without it cannot pass it.
+    name: ${{ (github.event_name != 'pull_request' || github.event.label.name == 'run-ci' || (github.event.action != 'labeled' && !startsWith(github.head_ref, 'conveyor/'))) && 'CI gate' || 'CI gate (not requested)' }}
+    needs: [test, docker]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job of the full CI
+        if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci' || (github.event.action != 'labeled' && !startsWith(github.head_ref, 'conveyor/'))
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done
