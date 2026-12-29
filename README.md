@@ -139,7 +139,7 @@ Tests never touch the network; HTTP is mocked with `respx`.
 
 ### Import boundary
 
-The `architecture` quality check uses import-linter to hold two rules for the production package in `src/placescout`: only `placescout.app` may import FastAPI, and no other production module may import `placescout.app`. Tests may import the app to exercise it over ASGI. The rules are in `quality/importlinter.ini`. Nothing else about the imports is enforced.
+The `architecture` check of the shared quality gate (`Abaniumbay/quality-gate`) runs import-linter to hold two rules for the production package in `src/placescout`: only `placescout.app` may import FastAPI, and no other production module may import `placescout.app`. Tests may import the app to exercise it over ASGI. The rules are in `quality/importlinter.ini`. Nothing else about the imports is enforced.
 
 ## Limits
 

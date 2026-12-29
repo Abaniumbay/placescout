@@ -1,0 +1,20 @@
+version = 1
+base = "origin/main"
+
+[limits]
+cyclomatic-complexity = 15
+function-lines = 80
+parameters = 6
+changed-line-coverage = 80
+total-coverage = 80
+
+[[coverage]]
+name = "app"
+report = "coverage.xml"
+format = "cobertura"
+include = ["src/placescout/**/*.py"]
+
+[[architecture]]
+name = "imports"
+command = ["uv", "run", "lint-imports", "--config", "quality/importlinter.ini"]
+format = "import-linter"
