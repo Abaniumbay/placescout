@@ -1,18 +1,17 @@
 # Agent guide
 
-## Pre-push quality check
+## Quality check
 
-This is the pre-push check. Run the quality command before pushing; it is the same check
-the CI `test` job gates pull requests on. It reads the `coverage.xml` that the pytest run writes (it never starts tests
-itself) and compares your branch with `origin/main`, so run pytest first and make sure
-`origin/main` is fetched (`git fetch origin main`):
+The CI `test` job gates pull requests with the shared `Abaniumbay/quality-gate` action. It
+runs after pytest has written `coverage.xml` and checks complexity, changed-line and total
+coverage, architecture (import-linter) and suppressions. The limits and rules are in
+`quality/config.toml`; do not raise a limit or add an exclusion. The import-linter contracts
+are in `quality/importlinter.ini`.
+
+To run the same check locally, run pytest with coverage first, then the tool
+(see the action's README for installation):
 
 ```bash
 uv run pytest -q --cov=placescout --cov-report=xml:coverage.xml
-uv run python -m quality
+quality-gate run
 ```
-
-The command writes `quality-report.json` and exits non-zero when any of the four checks
-(`complexity`, `coverage`, `architecture`, `suppressions`) fails. Set `GITHUB_TOKEN` and
-`GITHUB_REPOSITORY` to also compare total coverage with the latest baseline from `main`;
-without them that comparison is skipped. Total coverage of 80% or more always passes; the comparison applies only below 80%.
