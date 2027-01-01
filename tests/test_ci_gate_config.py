@@ -21,7 +21,7 @@ QUICK_IF = (
     "github.event_name == 'pull_request' && github.event.action != 'labeled' && "
     "startsWith(github.head_ref, 'conveyor/')"
 )
-ACTION = "Abaniumbay/quality-gate@v1.1.0"
+ACTION = "Abaniumbay/quality-gate@latest"
 PYTEST = "uv run pytest -q --cov=placescout --cov-report=xml:coverage.xml"
 
 
@@ -53,6 +53,15 @@ def test_action_runs_once_after_pytest_in_test_job():  # AC-1.1
     assert len(pytest_idx) == 1 and idx[0] > pytest_idx[0]
     for job in ("quick", "docker", "gate"):
         assert action_steps(job) == []
+    lines = (ROOT / ".github/workflows/ci.yml").read_text().splitlines()
+    at = next(i for i, ln in enumerate(lines) if f"uses: {ACTION}" in ln)  # AC-2.1
+    comment = [lines[at].partition("#")[2]]
+    i = at - 1
+    while i >= 0 and lines[i].strip().startswith("#"):
+        comment.append(lines[i])
+        i -= 1
+    text = " ".join(comment).lower()
+    assert "@v2.0.1" in text and ("newest" in text or "latest" in text)
 
 
 def test_action_step_is_plain_and_not_skipped():  # AC-1.2, AC-6.1
@@ -272,6 +281,7 @@ def test_no_tracked_file_mentions_removed_tooling():  # AC-25.1
         "python -m " + "quality",
         "limits" + ".json",
         "quality-coverage-" + "baseline",
+        "quality-gate@" + "v1.1.0",
     ]
     tooling = ["diff" + "_cover", "diff" + "-cover", "liz" + "ard"]
     for name in listing:

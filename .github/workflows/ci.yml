@@ -25,7 +25,9 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest -q --cov=placescout --cov-report=xml:coverage.xml
-      - uses: Abaniumbay/quality-gate@v1.1.0
+      # Following the newest quality-gate release is intended. Naming a release tag
+      # here (such as @v2.0.1) keeps the repository on one version.
+      - uses: Abaniumbay/quality-gate@latest
 
   docker:
     if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci' || (github.event.action != 'labeled' && !startsWith(github.head_ref, 'conveyor/'))
